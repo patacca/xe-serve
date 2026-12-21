@@ -13,6 +13,50 @@ This runs (all GPU-free, takes ~1–2 minutes with `ninja`/`ccache`):
 2. `tests/test_kernel_manifest.py`, `tests/test_engine_parity_matrix.py`, `tests/test_install_pack_pin.py`, `tests/test_kernel_spill_gate.py`.
 3. Every C++20 CPU unit suite (`-O2 -Wall -Wextra -Werror`) and Python CPU suite in `tests/cpu_suites.py`.
 
+### Nix on x86-64 Linux
+
+Enable `nix-command` and `flakes` in Nix. The host still supplies the Xe kernel
+driver, firmware and render-node access. From the checkout:
+
+```bash
+nix develop
+cmake -S . -B build -G Ninja -DCMAKE_BUILD_TYPE=Release
+cmake --build build --target xe-serve -j1
+nix build .#kernels -o result-kernels
+build/xe-serve --list-devices
+exit
+```
+
+For kernel development use `nix build --cores 1 .#kernels-local -o result-local`.
+This runs `kernels/build_all.sh` for both Battlemage targets with the locked Intel
+compiler. Pass `--kernels "$PWD/result-local"` (or `result-kernels`) to the
+engine: a checkout's `kernels/` directory takes precedence over packaged binaries.
+Add new source files to Git before building; flakes exclude untracked files.
+
+```bash
+nix build --cores 1
+result/bin/xe-serve --version
+nix flake check --cores 1
+nix build --cores 1 .#docker -o result-image
+docker load -i result-image
+docker run --rm --device /dev/dri xe-serve:$(sed -n 's/^XE_SERVE_VERSION="\(.*\)"/\1/p' install.sh) --list-devices
+```
+
+The native package and image use the SHA-256 verified release pack from
+`install.sh`. For unreleased kernels use the local build above. The image needs
+no Nix installation. Use the same device permissions, model mounts, port mapping
+and `serve` arguments as the Ubuntu image. The Nix store is read-only: rebuild
+rather than using the built-in updater.
+
+To refresh the toolchain, run `nix flake update nixpkgs`, review `flake.lock`,
+and repeat both builds, the local kernel build and `nix flake check`. Nixpkgs
+and Ubuntu pin different Intel runtimes. Compare the image entrypoint, working
+directory, libraries and default arguments with `Dockerfile`. Before claiming
+parity, run the same model, flags and prompts on the same Battlemage device in
+both images. Check token equality separately from sampled throughput, latency
+and VRAM. A passing flake check verifies the packaged release metadata and
+required kernel files, not GPU correctness.
+
 ### Refreshing Docker dependencies
 
 The Dockerfile pins the Ubuntu image and archive together. On security updates and
